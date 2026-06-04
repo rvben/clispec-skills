@@ -1,6 +1,6 @@
 [package]
 name = "clispec-skills"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.90"
 description = "Bundled, version-matched agent skills for clispec-compliant CLI tools: a reusable `skills` subcommand."
@@ -19,6 +19,7 @@ serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
 dirs = "6"
+terminal_size = "0.4"
 
 [dev-dependencies]
 tempfile = "3"

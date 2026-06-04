@@ -40,7 +40,10 @@ impl Skills {
         match self.action.as_ref().unwrap_or(&SkillsAction::List) {
             SkillsAction::List => {
                 let structured = explicit_json || !std::io::stdout().is_terminal();
-                let out = render_list(set, structured)?;
+                // Truncate descriptions to the terminal width for the human
+                // table; structured output keeps them full.
+                let max_width = if structured { None } else { terminal_width() };
+                let out = render_list(set, structured, max_width)?;
                 if !out.is_empty() {
                     println!("{out}");
                 }
@@ -62,9 +65,11 @@ impl Skills {
     }
 }
 
-/// Render `skills list`: pretty JSON when `json`, else an aligned name/description
-/// table (empty string when there are no skills).
-fn render_list(set: &SkillSet, json: bool) -> Result<String, SkillError> {
+/// Render `skills list`: pretty JSON when `json`, else an aligned
+/// name/description table (empty string when there are no skills). When
+/// `max_width` is set, descriptions are truncated so each row fits that width;
+/// the full text stays available via `skills get`.
+fn render_list(set: &SkillSet, json: bool, max_width: Option<usize>) -> Result<String, SkillError> {
     if json {
         return serde_json::to_string_pretty(&set.index())
             .map_err(|e| SkillError::CacheIo(e.to_string()));
@@ -72,17 +77,37 @@ fn render_list(set: &SkillSet, json: bool) -> Result<String, SkillError> {
     if set.list().is_empty() {
         return Ok(String::new());
     }
-    let width = set.list().iter().map(|s| s.name.len()).max().unwrap_or(0);
+    let name_w = set.list().iter().map(|s| s.name.len()).max().unwrap_or(0);
+    let prefix = name_w + 2; // name column plus two spaces
     let mut lines = Vec::with_capacity(set.list().len());
     for s in set.list() {
-        lines.push(format!(
-            "{:<width$}  {}",
-            s.name,
-            s.description,
-            width = width
-        ));
+        let desc = match max_width {
+            Some(w) if w > prefix + 1 => truncate_to(&s.description, w - prefix),
+            _ => s.description.clone(),
+        };
+        lines.push(format!("{:<name_w$}  {desc}", s.name, name_w = name_w));
     }
     Ok(lines.join("\n"))
+}
+
+/// Truncate `s` to at most `max` characters (counted by `char`), appending a
+/// single ellipsis when content is cut. Char-based, so it never splits a UTF-8
+/// boundary.
+fn truncate_to(s: &str, max: usize) -> String {
+    if max == 0 {
+        return String::new();
+    }
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max - 1).collect();
+    out.push('\u{2026}');
+    out
+}
+
+/// Current terminal width in columns, when stdout is a real terminal.
+fn terminal_width() -> Option<usize> {
+    terminal_size::terminal_size().map(|(w, _)| w.0 as usize)
 }
 
 /// Render `skills get`: raw `SKILL.md` markdown, or a JSON `{name, hash, content}`
@@ -186,7 +211,7 @@ mod tests {
 
     #[test]
     fn render_list_json_is_valid_and_sorted() {
-        let json = render_list(&set(), true).unwrap();
+        let json = render_list(&set(), true, None).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["tool"], "t");
         let names: Vec<_> = v["skills"]
@@ -200,7 +225,7 @@ mod tests {
 
     #[test]
     fn render_list_table_aligns_and_lists_all() {
-        let table = render_list(&set(), false).unwrap();
+        let table = render_list(&set(), false, None).unwrap();
         // exact alignment + content, not loose substring matches.
         assert_eq!(table.lines().collect::<Vec<_>>(), vec!["a  A.", "b  B."]);
     }
@@ -208,7 +233,47 @@ mod tests {
     #[test]
     fn render_list_table_empty_is_blank() {
         let empty = SkillSet::from_entries("t", "1", vec![]).unwrap();
-        assert_eq!(render_list(&empty, false).unwrap(), "");
+        assert_eq!(render_list(&empty, false, None).unwrap(), "");
+    }
+
+    #[test]
+    fn render_list_truncates_descriptions_to_width() {
+        let set = SkillSet::from_entries(
+            "t",
+            "1",
+            vec![(
+                "a/SKILL.md".into(),
+                "---\nname: a\ndescription: This is a long description that will not fit.\n---\nx"
+                    .into(),
+            )],
+        )
+        .unwrap();
+        let line = render_list(&set, false, Some(20)).unwrap();
+        assert!(line.chars().count() <= 20, "too wide: {line:?}");
+        assert!(line.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn render_list_no_width_keeps_full_description() {
+        let table = render_list(&set(), false, None).unwrap();
+        assert!(table.contains("A."));
+        assert!(!table.contains('\u{2026}'));
+    }
+
+    #[test]
+    fn truncate_to_keeps_short_strings() {
+        assert_eq!(truncate_to("hello", 10), "hello");
+    }
+
+    #[test]
+    fn truncate_to_cuts_with_ellipsis() {
+        assert_eq!(truncate_to("hello world", 5), "hell\u{2026}");
+    }
+
+    #[test]
+    fn truncate_to_is_char_boundary_safe() {
+        let t = truncate_to("café société", 5);
+        assert!(t.chars().count() <= 5);
     }
 
     #[test]
