@@ -1,0 +1,24 @@
+[package]
+name = "clispec-skills"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Bundled, version-matched agent skills for clispec-compliant CLI tools: a reusable `skills` subcommand."
+license = "MIT"
+repository = "https://github.com/rvben/clispec-skills"
+homepage = "https://clispec.dev"
+keywords = ["cli", "agents", "skills", "clispec", "introspection"]
+categories = ["command-line-interface", "development-tools"]
+readme = "README.md"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+include_dir = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+dirs = "6"
+
+[dev-dependencies]
+tempfile = "3"
